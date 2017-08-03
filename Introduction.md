@@ -1,6 +1,4 @@
-# consensus-yaraft
-
-## Introduction
+# Introduction
 
 consensus-yaraft 是一个基于 Raft 协议 [6] 的分布式组件，它使用 C++ 实现，目的是消除 pegasus [2] 对 zk 的依赖。
 
@@ -94,11 +92,17 @@ ReadyFlusher 最初的设计目的很简单，我认为 Ready 应该用 "pull" �
 
 每个 AppendEntries 都会携带一串 log entries 来到指定 Raft 节点，然后该节点将其写入 WAL。为了避免 WAL 无限增加，通常需要进行日志清理。一种清理方法是将 DataStore 的内容打成快照，然后将对应 WAL 删除，这种方法称作 Snapshotting。现在我们只考虑这种方案。
 
+![image alt text](http://og0xhkmh3.bkt.clouddn.com/consensus-yaraft/overview/image_3.png)
+
 ### 日志后缀随机读写
 
 在 Raft 协议中，由于网络分区等原因导致的日志不一致，follower 的日志后缀可能被 leader rewrite。rewrite 的过程涉及到一次随机读，定位到 conflicting log index 所在的文件 offset，然后执行 truncate 操作截断文件后缀，再将新日志项写入。
 
+![image alt text](http://og0xhkmh3.bkt.clouddn.com/consensus-yaraft/overview/image_4.png)
+
 实践证明这种方案不光性能差（涉及到随机读写），而且实现也比较麻烦（看上去简单）。所以与其如此，我们考虑一种优化方案。
+
+![image alt text](http://og0xhkmh3.bkt.clouddn.com/consensus-yaraft/overview/image_5.png)
 
 实际上我们并不需要删掉 conflicting log entries，我们可以保留它们，然后将新的日志 append 到末尾。
 
@@ -110,9 +114,13 @@ ReadyFlusher 最初的设计目的很简单，我认为 Ready 应该用 "pull" �
 
 日志肯定需要被清理，如果要删除日志文件的前缀，也会涉及到一次随机读写。
 
+![image alt text](http://og0xhkmh3.bkt.clouddn.com/consensus-yaraft/overview/image_6.png)
+
 首先我们肯定只会清理掉 committed 的日志项。首先把 uncommitted 的日志项复制到新文件中（WAL-02），然后将原日志文件删除（WAL-01）。这种做法首先要定位 first uncommitted log entry 的文件 offset（这涉及到一次随机读），然后一次数据复制和一次数据删除。
 
 很显然这种方式性能差，实现也麻烦。因此我们采用 **segmentation** 的方式。	
+
+![image alt text](http://og0xhkmh3.bkt.clouddn.com/consensus-yaraft/overview/image_7.png)
 
 日志集写入过程中，会被分成多个固定大小的 segment。每填满一个 segment，数据就会被塞到新的 segment 中。
 
